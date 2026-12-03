@@ -396,7 +396,8 @@ const fetchUrlStream = (url, maxRedirects = 5) => {
 
       if (res.statusCode < 200 || res.statusCode >= 300) {
         res.resume();
-        return reject(new Error(`Upstream responded with status ${res.statusCode}`));
+        const cldError = res.headers['x-cld-error'] ? ` (${res.headers['x-cld-error']})` : '';
+        return reject(new Error(`Upstream responded with status ${res.statusCode}${cldError}`));
       }
 
       resolve({
@@ -421,25 +422,15 @@ const fetchUrlStream = (url, maxRedirects = 5) => {
  */
 const downloadFromCloudinary = async (document) => {
   const candidates = [];
+  const cfg = cloudinary.config();
+  const hasCloudinaryAuth = Boolean(cfg.cloud_name && cfg.api_key && cfg.api_secret);
 
-  if (document.file_url) {
-    if (document.file_url.includes('/upload/f_auto,q_auto/')) {
-      candidates.push(document.file_url.replace('/upload/f_auto,q_auto/', '/upload/'));
-    }
-    candidates.push(document.file_url);
-  }
-
-  if (
-    document.cloudinary_public_id &&
-    process.env.CLOUDINARY_CLOUD_NAME &&
-    process.env.CLOUDINARY_API_KEY &&
-    process.env.CLOUDINARY_API_SECRET
-  ) {
-    let resourceType = 'image';
+  if (document.cloudinary_public_id && hasCloudinaryAuth) {
+    let primaryResourceType = 'image';
     if (document.file_url && document.file_url.includes('/raw/upload/')) {
-      resourceType = 'raw';
+      primaryResourceType = 'raw';
     } else if (document.file_url && document.file_url.includes('/video/upload/')) {
-      resourceType = 'video';
+      primaryResourceType = 'video';
     }
 
     const mimeMap = {
@@ -448,18 +439,60 @@ const downloadFromCloudinary = async (document) => {
       'image/jpg': 'jpg',
       'image/png': 'png'
     };
-    const ext = path.extname(document.file_name || '').slice(1).toLowerCase();
-    const format = ext || mimeMap[document.mime_type] || '';
+    let format = '';
+    if (primaryResourceType !== 'raw') {
+      const ext = path.extname(document.file_name || '').slice(1).toLowerCase();
+      const rawFormat = ext || mimeMap[document.mime_type] || '';
+      format = rawFormat === 'jpeg' ? 'jpg' : rawFormat;
+    }
 
-    const signedUrl = cloudinary.utils.private_download_url(
-      document.cloudinary_public_id,
-      format,
-      {
-        resource_type: resourceType,
+    candidates.push(
+      cloudinary.utils.private_download_url(document.cloudinary_public_id, '', {
+        resource_type: primaryResourceType,
+        type: 'upload',
         attachment: true
-      }
+      })
     );
-    candidates.push(signedUrl);
+
+    if (format && primaryResourceType !== 'raw') {
+      candidates.push(
+        cloudinary.utils.private_download_url(document.cloudinary_public_id, format, {
+          resource_type: primaryResourceType,
+          type: 'upload',
+          attachment: true
+        })
+      );
+    }
+
+    candidates.push(
+      cloudinary.utils.private_download_url(document.cloudinary_public_id, '', {
+        resource_type: primaryResourceType,
+        type: 'authenticated',
+        attachment: true
+      }),
+      cloudinary.utils.private_download_url(document.cloudinary_public_id, '', {
+        resource_type: primaryResourceType,
+        type: 'private',
+        attachment: true
+      })
+    );
+
+    if (primaryResourceType === 'image') {
+      candidates.push(
+        cloudinary.utils.private_download_url(document.cloudinary_public_id, '', {
+          resource_type: 'raw',
+          type: 'upload',
+          attachment: true
+        })
+      );
+    }
+  }
+
+  if (document.file_url) {
+    if (document.file_url.includes('/upload/f_auto,q_auto/')) {
+      candidates.push(document.file_url.replace('/upload/f_auto,q_auto/', '/upload/'));
+    }
+    candidates.push(document.file_url);
   }
 
   const uniqueCandidates = [...new Set(candidates.filter(Boolean))];
