@@ -1,8 +1,21 @@
+import { useState } from 'react';
 import { documentAPI } from '../services/api';
 
 const DocumentViewer = ({ documents = [] }) => {
-  const handleDownload = (documentId) => {
-    documentAPI.downloadDocument(documentId);
+  const [downloadingId, setDownloadingId] = useState(null);
+  const [downloadError, setDownloadError] = useState(null);
+
+  const handleDownload = async (doc) => {
+    setDownloadError(null);
+    setDownloadingId(doc.id);
+    try {
+      await documentAPI.downloadDocument(doc.id, doc.file_name);
+    } catch (error) {
+      console.error('Failed to download document:', error);
+      setDownloadError(`Failed to download "${doc.file_name || 'document'}". Please try again.`);
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   const getFileIcon = (mimeType) => {
@@ -58,6 +71,11 @@ const DocumentViewer = ({ documents = [] }) => {
 
   return (
     <div className="space-y-3">
+      {downloadError && (
+        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 text-xs font-medium">
+          {downloadError}
+        </div>
+      )}
       {documents.map((doc) => (
         <div
           key={doc.id}
@@ -95,12 +113,15 @@ const DocumentViewer = ({ documents = [] }) => {
 
           {/* Download Button */}
           <button
-            onClick={() => handleDownload(doc.id)}
-            className="shrink-0 px-4 py-2 bg-primary text-white rounded-lg hover:shadow-lg transition-all flex items-center gap-2 opacity-0 group-hover:opacity-100"
+            onClick={() => handleDownload(doc)}
+            disabled={downloadingId === doc.id}
+            className={`shrink-0 px-4 py-2 bg-primary text-white rounded-lg hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-70 disabled:cursor-wait ${
+              downloadingId === doc.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            }`}
             title="Download document"
           >
             <span className="material-symbols-outlined text-sm">download</span>
-            Download
+            {downloadingId === doc.id ? 'Downloading...' : 'Download'}
           </button>
         </div>
       ))}

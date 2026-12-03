@@ -1,6 +1,8 @@
 const { google } = require('googleapis');
 const cloudinary = require('cloudinary').v2;
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const path = require('path');
 const stream = require('stream');
 
@@ -123,17 +125,9 @@ const uploadToCloudinary = async (file, documentType) => {
 
     console.log('[Cloudinary] Upload successful:', result.public_id);
 
-    // Generate optimized delivery URL (f_auto, q_auto)
-    const optimizedUrl = cloudinary.url(result.public_id, {
-      secure: true,
-      fetch_format: 'auto',
-      quality: 'auto',
-      resource_type: result.resource_type || 'image'
-    });
-
     return {
       success: true,
-      file_url: optimizedUrl || result.secure_url,
+      file_url: result.secure_url,
       storage_type: 'cloudinary',
       file_name: file.originalname,
       mime_type: file.mimetype,
@@ -378,10 +372,119 @@ const deleteDocument = async (storageType, fileInfo) => {
   }
 };
 
+/**
+ * Fetch a remote URL as a readable stream, following redirects
+ * @param {string} url - Target URL
+ * @param {number} maxRedirects - Maximum redirects to follow
+ * @returns {Promise<{stream: http.IncomingMessage, contentType?: string, contentLength?: string}>}
+ */
+const fetchUrlStream = (url, maxRedirects = 5) => {
+  return new Promise((resolve, reject) => {
+    const client = url.startsWith('https:') ? https : http;
+    const req = client.get(url, { timeout: 30000 }, (res) => {
+      if (
+        [301, 302, 303, 307, 308].includes(res.statusCode) &&
+        res.headers.location
+      ) {
+        res.resume();
+        if (maxRedirects <= 0) {
+          return reject(new Error('Too many redirects'));
+        }
+        const nextUrl = new URL(res.headers.location, url).toString();
+        return fetchUrlStream(nextUrl, maxRedirects - 1).then(resolve, reject);
+      }
+
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        return reject(new Error(`Upstream responded with status ${res.statusCode}`));
+      }
+
+      resolve({
+        stream: res,
+        contentType: res.headers['content-type'],
+        contentLength: res.headers['content-length']
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Upstream request timed out'));
+    });
+
+    req.on('error', reject);
+  });
+};
+
+/**
+ * Download file from Cloudinary as a stream
+ * @param {Object} document - Document model instance
+ * @returns {Promise<{stream: http.IncomingMessage, contentType?: string, contentLength?: string}>}
+ */
+const downloadFromCloudinary = async (document) => {
+  const candidates = [];
+
+  if (document.file_url) {
+    if (document.file_url.includes('/upload/f_auto,q_auto/')) {
+      candidates.push(document.file_url.replace('/upload/f_auto,q_auto/', '/upload/'));
+    }
+    candidates.push(document.file_url);
+  }
+
+  if (
+    document.cloudinary_public_id &&
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+  ) {
+    let resourceType = 'image';
+    if (document.file_url && document.file_url.includes('/raw/upload/')) {
+      resourceType = 'raw';
+    } else if (document.file_url && document.file_url.includes('/video/upload/')) {
+      resourceType = 'video';
+    }
+
+    const mimeMap = {
+      'application/pdf': 'pdf',
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/png': 'png'
+    };
+    const ext = path.extname(document.file_name || '').slice(1).toLowerCase();
+    const format = ext || mimeMap[document.mime_type] || '';
+
+    const signedUrl = cloudinary.utils.private_download_url(
+      document.cloudinary_public_id,
+      format,
+      {
+        resource_type: resourceType,
+        attachment: true
+      }
+    );
+    candidates.push(signedUrl);
+  }
+
+  const uniqueCandidates = [...new Set(candidates.filter(Boolean))];
+  if (uniqueCandidates.length === 0) {
+    throw new Error('No Cloudinary URL available for document');
+  }
+
+  let lastError;
+  for (const url of uniqueCandidates) {
+    try {
+      return await fetchUrlStream(url);
+    } catch (error) {
+      lastError = error;
+      console.warn('[Cloudinary] Download attempt failed:', error.message);
+    }
+  }
+
+  throw lastError;
+};
+
 module.exports = {
   uploadDocument,
   uploadMultipleDocuments,
   downloadFromGoogleDrive,
+  downloadFromCloudinary,
   getGoogleDriveFileMetadata,
   deleteDocument,
   uploadToGoogleDrive,

@@ -4,6 +4,28 @@ const fs = require('fs');
 const path = require('path');
 
 /**
+ * Set download response headers safely
+ */
+const setDownloadHeaders = (res, document, extra = {}) => {
+  const safeName = (document.file_name || `document-${document.id}`)
+    .replace(/[\r\n]/g, '')
+    .replace(/"/g, "'");
+  const asciiName = safeName.replace(/[^\x20-\x7E]/g, '_') || `document-${document.id}`;
+
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+  );
+  res.setHeader(
+    'Content-Type',
+    document.mime_type || extra.contentType || 'application/octet-stream'
+  );
+  if (extra.contentLength) {
+    res.setHeader('Content-Length', extra.contentLength);
+  }
+};
+
+/**
  * GET /api/document/:id
  * Download a document securely
  */
@@ -24,18 +46,24 @@ const downloadDocument = async (req, res) => {
       return res.status(404).json({ message: 'Document not found' });
     }
 
-    // Set response headers
-    res.setHeader('Content-Disposition', `attachment; filename="${document.file_name}"`);
-    if (document.mime_type) {
-      res.setHeader('Content-Type', document.mime_type);
-    }
-
     // Handle different storage types
     switch (document.storage_type) {
       case 'drive':
         try {
           // Stream file from Google Drive
           const fileStream = await uploadService.downloadFromGoogleDrive(document.drive_file_id);
+          setDownloadHeaders(res, document);
+          fileStream.on('error', (streamError) => {
+            console.error('[Download] Google Drive stream error:', streamError.message);
+            if (!res.headersSent) {
+              res.status(500).json({
+                message: 'Failed to stream from Google Drive',
+                error: streamError.message
+              });
+            } else {
+              res.end();
+            }
+          });
           fileStream.pipe(res);
         } catch (error) {
           console.error('[Download] Google Drive error:', error.message);
@@ -47,9 +75,29 @@ const downloadDocument = async (req, res) => {
         break;
 
       case 'cloudinary':
-        // Redirect to Cloudinary secure URL
-        // Alternatively, you could fetch and stream it
-        return res.redirect(document.file_url);
+        try {
+          const { stream, contentType, contentLength } = await uploadService.downloadFromCloudinary(document);
+          setDownloadHeaders(res, document, { contentType, contentLength });
+          stream.on('error', (streamError) => {
+            console.error('[Download] Cloudinary stream error:', streamError.message);
+            if (!res.headersSent) {
+              res.status(500).json({
+                message: 'Failed to stream from Cloudinary',
+                error: streamError.message
+              });
+            } else {
+              res.end();
+            }
+          });
+          stream.pipe(res);
+        } catch (error) {
+          console.error('[Download] Cloudinary error:', error.message);
+          return res.status(502).json({
+            message: 'Failed to download from Cloudinary',
+            error: error.message
+          });
+        }
+        break;
 
       case 'local':
         try {
@@ -61,6 +109,18 @@ const downloadDocument = async (req, res) => {
           }
 
           const fileStream = fs.createReadStream(filePath);
+          setDownloadHeaders(res, document);
+          fileStream.on('error', (streamError) => {
+            console.error('[Download] Local file stream error:', streamError.message);
+            if (!res.headersSent) {
+              res.status(500).json({
+                message: 'Failed to stream local file',
+                error: streamError.message
+              });
+            } else {
+              res.end();
+            }
+          });
           fileStream.pipe(res);
         } catch (error) {
           console.error('[Download] Local file error:', error.message);

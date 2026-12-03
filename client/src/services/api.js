@@ -503,10 +503,37 @@ export const documentAPI = {
     return `${API_BASE_URL}/document/${id}`;
   },
 
-  // Download document (opens in new tab or triggers download)
-  downloadDocument: (id) => {
-    const url = `${API_BASE_URL}/document/${id}`;
-    window.open(url, '_blank');
+  // Download document as a file without navigating to an external URL
+  downloadDocument: async (id, fileName) => {
+    const response = await api.get(`/document/${id}`, {
+      responseType: 'blob',
+    });
+
+    let resolvedName = fileName;
+    if (!resolvedName) {
+      const disposition = response.headers?.['content-disposition'] || '';
+      const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      const asciiMatch = disposition.match(/filename="?([^";]+)"?/i);
+      if (utf8Match?.[1]) {
+        resolvedName = decodeURIComponent(utf8Match[1]);
+      } else if (asciiMatch?.[1]) {
+        resolvedName = asciiMatch[1];
+      } else {
+        resolvedName = `document-${id}`;
+      }
+    }
+
+    const blob = new Blob([response.data], {
+      type: response.headers?.['content-type'] || 'application/octet-stream',
+    });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.setAttribute('download', resolvedName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
   },
 
   // Delete document (admin only)
