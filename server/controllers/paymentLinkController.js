@@ -222,9 +222,29 @@ const getPaymentLinkStats = async (req, res) => {
       attributes: ['status', 'amount', 'currency', 'paid_at', 'created_at']
     });
 
+    // Exchange rates relative to GBP (1 GBP = X currency)
+    const RATES_TO_GBP = {
+      GBP: 1.0,
+      USD: 1.30,
+      EUR: 1.18,
+      INR: 108.0,
+      AED: 4.78,
+      CAD: 1.78,
+      AUD: 1.98
+    };
+
+    const toGBP = (amt, currency) => {
+      const curr = (currency || 'GBP').toUpperCase().trim();
+      const rate = RATES_TO_GBP[curr] || 1.0;
+      return amt / rate;
+    };
+
     let totalVolumeGBP = 0;
     let paidVolumeGBP = 0;
     let pendingVolumeGBP = 0;
+    const totalByCurrency = {};
+    const paidByCurrency = {};
+    const pendingByCurrency = {};
     let totalCount = allLinks.length;
     let paidCount = 0;
     let createdCount = 0;
@@ -232,14 +252,20 @@ const getPaymentLinkStats = async (req, res) => {
 
     allLinks.forEach(link => {
       const amt = parseFloat(link.amount) || 0;
-      totalVolumeGBP += amt;
+      const curr = (link.currency || 'GBP').toUpperCase().trim();
+      const amtGBP = toGBP(amt, curr);
+
+      totalVolumeGBP += amtGBP;
+      totalByCurrency[curr] = (totalByCurrency[curr] || 0) + amt;
 
       if (link.status === 'paid') {
         paidCount++;
-        paidVolumeGBP += amt;
+        paidVolumeGBP += amtGBP;
+        paidByCurrency[curr] = (paidByCurrency[curr] || 0) + amt;
       } else if (link.status === 'created' || link.status === 'partially_paid') {
         createdCount++;
-        pendingVolumeGBP += amt;
+        pendingVolumeGBP += amtGBP;
+        pendingByCurrency[curr] = (pendingByCurrency[curr] || 0) + amt;
       } else if (link.status === 'cancelled' || link.status === 'expired') {
         cancelledCount++;
       }
@@ -255,6 +281,9 @@ const getPaymentLinkStats = async (req, res) => {
         totalVolumeGBP: totalVolumeGBP.toFixed(2),
         paidVolumeGBP: paidVolumeGBP.toFixed(2),
         pendingVolumeGBP: pendingVolumeGBP.toFixed(2),
+        totalByCurrency,
+        paidByCurrency,
+        pendingByCurrency,
         conversionRate: totalCount > 0 ? ((paidCount / totalCount) * 100).toFixed(1) : 0
       }
     });

@@ -373,6 +373,10 @@ const AdminPage = () => {
       case 'Payment Received':
       case 'Approved':
         return 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20';
+      case 'Partial Payment':
+        return 'bg-cyan-500/10 text-cyan-700 border border-cyan-500/20';
+      case 'Partial Payment Pending':
+        return 'bg-sky-500/10 text-sky-700 border border-sky-500/20';
       case 'Documents Pending':
       case 'Payment Pending':
       case 'Pending':
@@ -608,6 +612,7 @@ const AdminPage = () => {
                   <option value="Contact Inquiry">🟠 Contact Inquiries</option>
                   <option value="Documents Pending">Documents Pending</option>
                   <option value="Payment Pending">Payment Pending</option>
+                  <option value="Partial Payment">Partial Payment</option>
                   <option value="Payment Received">Payment Received</option>
                   <option value="In Review">In Review</option>
                   <option value="Process Completed">Process Completed</option>
@@ -633,7 +638,8 @@ const AdminPage = () => {
                   <th className="p-4 font-bold">ID</th>
                   <th className="p-4 font-bold">Applicant</th>
                   <th className="p-4 font-bold">Contact</th>
-                  <th className="p-4 font-bold">Route / Inquiry</th>
+                  <th className="p-4 font-bold">Route / Apply Info</th>
+                  <th className="p-4 font-bold">Docs & Pay</th>
                   <th className="p-4 font-bold">Status</th>
                   <th className="p-4 font-bold">Date</th>
                   <th className="p-4 font-bold text-right">Actions</th>
@@ -660,7 +666,35 @@ const AdminPage = () => {
                       {app.phone && app.phone !== 'N/A' && <div className="text-outline">{app.phone}</div>}
                       {(!app.email || app.email === 'N/A') && (!app.phone || app.phone === 'N/A') && <div className="text-outline italic">N/A</div>}
                     </td>
-                    <td className="p-4 font-medium text-on-surface">{app.visa_type}</td>
+                    <td className="p-4 font-medium text-on-surface">
+                      <div>{app.visa_type}</div>
+                      <div className="text-[11px] text-outline mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                        {app.user_data?.applicantStatus && (
+                          <span className="capitalize">Status: {app.user_data.applicantStatus}</span>
+                        )}
+                        {app.user_data?.visaCategory && (
+                          <span className="capitalize">Purpose: {app.user_data.visaCategory}</span>
+                        )}
+                        {app.user_data?.centre && (
+                          <span>Centre: {app.user_data.centre}</span>
+                        )}
+                        {app.user_data?.departureDate && (
+                          <span>Departs: {app.user_data.departureDate}</span>
+                        )}
+                        {app.user_data?.travellers > 1 && (
+                          <span>Travellers: {app.user_data.travellers}</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-4 text-xs whitespace-nowrap">
+                      <div className="font-semibold text-on-surface">
+                        {app.documents_count || 0} doc{(app.documents_count || 0) === 1 ? '' : 's'}
+                      </div>
+                      <div className="text-[11px] text-outline capitalize">
+                        {app.payment_option ? `${app.payment_option}` : (app.payment_status || 'pending')}
+                        {app.payment_amount ? ` · ${app.payment_currency === 'INR' ? '₹' : app.payment_currency === 'USD' ? '$' : app.payment_currency === 'EUR' ? '€' : '£'}${app.payment_amount}` : ''}
+                      </div>
+                    </td>
                     <td className="p-4">
                       <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${getStatusBadge(app.status)}`}>
                         {app.status}
@@ -680,7 +714,7 @@ const AdminPage = () => {
                 ))}
                 {filteredApps.length === 0 && (
                   <tr>
-                    <td colSpan="7" className="p-12 text-center text-outline">
+                    <td colSpan="8" className="p-12 text-center text-outline">
                       No applications found matching search criteria.
                     </td>
                   </tr>
@@ -822,7 +856,7 @@ const AdminPage = () => {
                 ))}
                 {payments.length === 0 && (
                   <tr>
-                    <td colSpan="7" className="p-12 text-center text-outline">
+                    <td colSpan="8" className="p-12 text-center text-outline">
                       No payment records found.
                     </td>
                   </tr>
@@ -1217,6 +1251,53 @@ const AdminPage = () => {
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 min-h-0">
+              {/* Route / Apply Info Summary Card */}
+              <div className="p-4 bg-primary/5 rounded-2xl border border-primary/20 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-base">travel_explore</span>
+                    Route / Apply Info
+                  </p>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getStatusBadge(selectedApplication.status)}`}>
+                    {selectedApplication.status}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20 sm:col-span-2">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Route</p>
+                    <p className="font-bold text-on-surface mt-0.5">{selectedApplication.visa_type || 'N/A'}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Status</p>
+                    <p className="font-bold capitalize text-on-surface mt-0.5">{selectedApplication.user_data?.applicantStatus || 'N/A'}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Purpose</p>
+                    <p className="font-bold capitalize text-on-surface mt-0.5">{selectedApplication.user_data?.visaCategory || 'N/A'}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Centre</p>
+                    <p className="font-bold text-on-surface mt-0.5">{selectedApplication.user_data?.centre || 'N/A'}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Departure Date</p>
+                    <p className="font-bold text-on-surface mt-0.5">{selectedApplication.user_data?.departureDate || 'N/A'}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Appointment Date</p>
+                    <p className="font-bold text-on-surface mt-0.5">{selectedApplication.user_data?.preferredAppointmentDate || 'N/A'}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Travellers</p>
+                    <p className="font-bold text-on-surface mt-0.5">{selectedApplication.user_data?.travellers || 1}</p>
+                  </div>
+                  <div className="p-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/20">
+                    <p className="text-[10px] text-outline uppercase tracking-wider">Support Package</p>
+                    <p className="font-bold text-on-surface mt-0.5">{selectedApplication.user_data?.packageTitle || selectedApplication.user_data?.package || 'N/A'}</p>
+                  </div>
+                </div>
+              </div>
+
               {/* Applicant Info Cards Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
@@ -1248,13 +1329,45 @@ const AdminPage = () => {
                   <p className="font-semibold text-on-surface whitespace-pre-line">{selectedApplication.user_data?.residentialAddress || 'N/A'}</p>
                 </div>
                 <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
-                  <p className="text-[11px] text-outline mb-0.5">Employment Status</p>
-                  <p className="font-bold capitalize text-on-surface">{selectedApplication.user_data?.applicantStatus || 'N/A'}</p>
+                  <p className="text-[11px] text-outline mb-0.5">Date of Birth</p>
+                  <p className="font-bold text-on-surface">{selectedApplication.user_data?.dateOfBirth || 'N/A'}</p>
                 </div>
                 <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
-                  <p className="text-[11px] text-outline mb-0.5">Visa Intent</p>
-                  <p className="font-bold capitalize text-on-surface">{selectedApplication.user_data?.visaCategory || 'N/A'}</p>
+                  <p className="text-[11px] text-outline mb-0.5">Passport Expiry</p>
+                  <p className="font-bold text-on-surface">{selectedApplication.user_data?.passportExpiry || 'N/A'}</p>
                 </div>
+                {selectedApplication.user_data?.destinationAddress && (
+                  <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30 sm:col-span-2">
+                    <p className="text-[11px] text-outline mb-0.5">Address in Destination Country</p>
+                    <p className="font-semibold text-on-surface whitespace-pre-line">{selectedApplication.user_data.destinationAddress}</p>
+                  </div>
+                )}
+                {selectedApplication.user_data?.accommodationAddress && (
+                  <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30 sm:col-span-2">
+                    <p className="text-[11px] text-outline mb-0.5">Family / Friend or Hotel Address</p>
+                    <p className="font-semibold text-on-surface whitespace-pre-line">{selectedApplication.user_data.accommodationAddress}</p>
+                  </div>
+                )}
+                {(() => {
+                  const shownKeys = new Set([
+                    'name', 'surname', 'fullName', 'email', 'phone', 'phoneLocal', 'phoneCountryCode',
+                    'alternativePhone', 'alternativePhoneLocal', 'alternativePhoneCountryCode',
+                    'passportNumber', 'nationality', 'residentialAddress', 'applicantStatus', 'visaCategory',
+                    'centre', 'departureDate', 'preferredAppointmentDate', 'travellers', 'package', 'packageTitle',
+                    'dateOfBirth', 'passportExpiry', 'destinationAddress', 'accommodationAddress',
+                    'citizenship', 'destination', 'status', 'paymentOption', 'paymentCurrency', 'paymentAmountGBP',
+                    'agreement', 'admin_notes', 'queryAnswers', 'message', 'queryType', 'source'
+                  ]);
+                  const extraEntries = Object.entries(selectedApplication.user_data || {}).filter(
+                    ([k, v]) => !shownKeys.has(k) && v !== null && v !== undefined && v !== '' && typeof v !== 'object'
+                  );
+                  return extraEntries.map(([k, v]) => (
+                    <div key={k} className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                      <p className="text-[11px] text-outline mb-0.5 capitalize">{k.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')}</p>
+                      <p className="font-bold text-on-surface break-words">{String(v)}</p>
+                    </div>
+                  ));
+                })()}
               </div>
 
               {/* Payment Details */}
@@ -1270,7 +1383,7 @@ const AdminPage = () => {
                     <span className="font-bold capitalize">{selectedApplication.user_data?.paymentOption || 'N/A'}</span>
                   </div>
                   <div>
-                    <span className="text-outline">Amount Paid: </span>
+                    <span className="text-outline">{selectedApplication.payment_status === 'completed' ? 'Amount Paid: ' : 'Amount Selected (Unpaid): '}</span>
                     <span className="font-bold text-primary">
                       {selectedApplication.user_data?.paymentCurrency ? (
                         `${selectedApplication.user_data.paymentCurrency === 'GBP' ? '£' : 

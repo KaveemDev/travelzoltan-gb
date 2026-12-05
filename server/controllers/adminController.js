@@ -3,6 +3,19 @@ const { Op } = require('sequelize');
 const emailService = require('../services/emailService');
 const { normalizeServiceFee } = require('./publicController');
 
+// Helper to safely parse user_data if stored as a JSON string
+const parseUserData = (data) => {
+  if (!data) return {};
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data);
+    } catch {
+      return {};
+    }
+  }
+  return data;
+};
+
 // Helper function to calculate total fee from breakdown
 const calculateTotalFee = (serviceFee) => {
   if (typeof serviceFee === 'object' && serviceFee !== null) {
@@ -82,6 +95,8 @@ const getAllApplications = async (req, res) => {
         whereClause.status = 'Process Completed';
       } else if (status === 'failed') {
         whereClause.status = 'Rejected';
+      } else if (status === 'Partial Payment') {
+        whereClause.status = { [Op.or]: ['Partial Payment', 'Partial Payment Pending', 'Payment Received', 'Payment Pending'] };
       } else {
         whereClause.status = status;
       }
@@ -94,6 +109,11 @@ const getAllApplications = async (req, res) => {
           model: VisaConfiguration,
           as: 'visaConfiguration',
           attributes: ['citizenship', 'destination', 'service_fee']
+        },
+        {
+          model: Document,
+          as: 'documents',
+          attributes: ['id', 'document_type']
         }
       ],
       order: [['created_at', 'DESC']],
@@ -102,27 +122,45 @@ const getAllApplications = async (req, res) => {
     });
 
     // Add application status based on payment_status/status
-    const enrichedApplications = applications.map(app => {
-      const applicantName = app.user_data?.fullName || 
-        (app.user_data?.name ? `${app.user_data.name} ${app.user_data.surname || ''}`.trim() : 'N/A');
+    let enrichedApplications = applications.map(app => {
+      const userData = parseUserData(app.user_data);
+      const applicantName = userData.fullName || 
+        (userData.name ? `${userData.name} ${userData.surname || ''}`.trim() : 'N/A');
+      let effectiveStatus = app.status || (app.payment_status === 'completed' ? 'Process Completed' : 
+              app.payment_status === 'pending' ? 'Payment Pending' : 'In Review');
+      if (userData.paymentOption === 'partial') {
+        if (effectiveStatus === 'Payment Received' || app.payment_status === 'completed') {
+          effectiveStatus = 'Partial Payment';
+        } else if (effectiveStatus === 'Payment Pending') {
+          effectiveStatus = 'Partial Payment Pending';
+        }
+      }
       return {
         ...app.toJSON(),
-        status: app.status || (app.payment_status === 'completed' ? 'Process Completed' : 
-                app.payment_status === 'pending' ? 'Payment Pending' : 'In Review'),
+        user_data: userData,
+        status: effectiveStatus,
         applicant_name: applicantName,
-        email: app.user_data?.email || 'N/A',
-        phone: app.user_data?.phone || app.user_data?.phoneLocal || 'N/A',
-        query_type: app.user_data?.queryType || (app.status === 'Contact Inquiry' ? 'Contact Inquiry' : null),
-        source: app.user_data?.source || (app.status === 'Query Received' ? 'Query Form' : 'Application'),
+        email: userData.email || 'N/A',
+        phone: userData.phone || userData.phoneLocal || 'N/A',
+        query_type: userData.queryType || (app.status === 'Contact Inquiry' ? 'Contact Inquiry' : null),
+        source: userData.source || (app.status === 'Query Received' ? 'Query Form' : 'Application'),
         visa_type: app.visaConfiguration 
           ? `${app.visaConfiguration.citizenship} to ${app.visaConfiguration.destination}`
-          : (app.user_data?.citizenship && app.user_data?.destination 
-              ? `${app.user_data.citizenship} to ${app.user_data.destination}` 
-              : 'Visa Application')
+          : (userData.citizenship && userData.destination 
+              ? `${userData.citizenship} to ${userData.destination}` 
+              : 'Visa Application'),
+        documents_count: Array.isArray(app.documents) ? app.documents.length : 0,
+        payment_option: userData.paymentOption || null,
+        payment_amount: userData.paymentAmountGBP || null,
+        payment_currency: userData.paymentCurrency || 'GBP'
       };
     });
 
-    const total = await Application.count({ where: whereClause });
+    let total = await Application.count({ where: whereClause });
+    if (status === 'Partial Payment') {
+      enrichedApplications = enrichedApplications.filter(a => a.status === 'Partial Payment' || a.status === 'Partial Payment Pending');
+      total = enrichedApplications.length;
+    }
 
     return res.status(200).json({ applications: enrichedApplications, total });
   } catch (error) {
@@ -153,25 +191,36 @@ const getApplicationById = async (req, res) => {
       return res.status(404).json({ message: 'Application not found' });
     }
 
-    const applicantName = application.user_data?.fullName || 
-      (application.user_data?.name ? `${application.user_data.name} ${application.user_data.surname || ''}`.trim() : 'N/A');
+    const userData = parseUserData(application.user_data);
+    const applicantName = userData.fullName || 
+      (userData.name ? `${userData.name} ${userData.surname || ''}`.trim() : 'N/A');
+
+    let effectiveStatus = application.status || (application.payment_status === 'completed' ? 'Process Completed' : 
+            application.payment_status === 'pending' ? 'Payment Pending' : 'In Review');
+    if (userData.paymentOption === 'partial') {
+      if (effectiveStatus === 'Payment Received' || application.payment_status === 'completed') {
+        effectiveStatus = 'Partial Payment';
+      } else if (effectiveStatus === 'Payment Pending') {
+        effectiveStatus = 'Partial Payment Pending';
+      }
+    }
 
     const enrichedApplication = {
       ...application.toJSON(),
-      status: application.status || (application.payment_status === 'completed' ? 'Process Completed' : 
-              application.payment_status === 'pending' ? 'Payment Pending' : 'In Review'),
+      user_data: userData,
+      status: effectiveStatus,
       applicant_name: applicantName,
-      email: application.user_data?.email || 'N/A',
-      phone: application.user_data?.phone || application.user_data?.phoneLocal || 'N/A',
-      preferredContact: application.user_data?.preferredContact || 'WhatsApp',
-      query_type: application.user_data?.queryType || (application.status === 'Contact Inquiry' ? 'Contact Inquiry' : null),
-      message: application.user_data?.message || '',
-      queryAnswers: application.user_data?.queryAnswers || {},
-      source: application.user_data?.source || (application.status === 'Query Received' ? 'Query Form' : 'Application'),
+      email: userData.email || 'N/A',
+      phone: userData.phone || userData.phoneLocal || 'N/A',
+      preferredContact: userData.preferredContact || 'WhatsApp',
+      query_type: userData.queryType || (application.status === 'Contact Inquiry' ? 'Contact Inquiry' : null),
+      message: userData.message || '',
+      queryAnswers: userData.queryAnswers || {},
+      source: userData.source || (application.status === 'Query Received' ? 'Query Form' : 'Application'),
       visa_type: application.visaConfiguration 
         ? `${application.visaConfiguration.citizenship} to ${application.visaConfiguration.destination}`
-        : (application.user_data?.citizenship && application.user_data?.destination 
-            ? `${application.user_data.citizenship} to ${application.user_data.destination}` 
+        : (userData.citizenship && userData.destination 
+            ? `${userData.citizenship} to ${userData.destination}` 
             : 'Visa Application')
     };
 
@@ -197,6 +246,7 @@ const updateApplicationStatus = async (req, res) => {
     const statusMap = {
       'Process Completed': 'completed',
       'Payment Received': 'completed',
+      'Partial Payment': 'completed',
       'Approved': 'completed',
       'Documents Pending': 'pending',
       'Payment Pending': 'pending',
@@ -255,6 +305,11 @@ const getAllPayments = async (req, res) => {
           model: VisaConfiguration,
           as: 'visaConfiguration',
           attributes: ['citizenship', 'destination', 'service_fee']
+        },
+        {
+          model: Document,
+          as: 'documents',
+          attributes: ['id', 'document_type']
         }
       ],
       order: [['created_at', 'DESC']]

@@ -35,6 +35,13 @@ const formatCurrency = (amount, currency = 'GBP') => {
   return `${symbol}${parseFloat(amount).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+const formatCurrencyBreakdown = (byCurrency) => {
+  if (!byCurrency || typeof byCurrency !== 'object') return null;
+  const entries = Object.entries(byCurrency).filter(([, val]) => Number(val) > 0);
+  if (entries.length === 0) return null;
+  return entries.map(([code, val]) => formatCurrency(val, code)).join(' · ');
+};
+
 const formatDate = (dateString) => {
   if (!dateString) return 'N/A';
   return new Date(dateString).toLocaleDateString('en-GB', {
@@ -264,6 +271,37 @@ const PaymentLinksTab = ({ showNotification }) => {
     }
   };
 
+  // Handle Request Again (create a new payment link pre-filled for an existing user)
+  const handleRequestAgain = (link) => {
+    setFormData({
+      amount: link.amount ? String(link.amount) : '',
+      currency: link.currency || 'GBP',
+      customer_name: link.customer_name || '',
+      customer_email: link.customer_email || '',
+      customer_phone: link.customer_phone || '',
+      description: link.description || 'Consular & Visa Processing Surcharge',
+      notes: link.notes?.admin_notes || '',
+      send_email: Boolean(link.customer_email)
+    });
+    setIsCreateOpen(true);
+  };
+
+  // Deduplicated existing customers for quick selection inside Create Payment Link modal
+  const existingCustomers = useMemo(() => {
+    const map = new Map();
+    links.forEach((l) => {
+      const key = (l.customer_email || l.customer_phone || l.customer_name || '').toLowerCase().trim();
+      if (!key || map.has(key)) return;
+      map.set(key, {
+        customer_name: l.customer_name || '',
+        customer_email: l.customer_email || '',
+        customer_phone: l.customer_phone || '',
+        currency: l.currency || 'GBP'
+      });
+    });
+    return Array.from(map.values());
+  }, [links]);
+
   // Filtered links
   const filteredLinks = useMemo(() => {
     return links.filter(link => {
@@ -349,9 +387,11 @@ const PaymentLinksTab = ({ showNotification }) => {
               {stats?.totalCount || links.length}
             </p>
           </div>
-          <div className="mt-3 pt-3 border-t border-surface-container-high text-xs text-outline flex items-center justify-between">
-            <span>Gross Value</span>
-            <span className="font-bold text-on-surface">£{stats?.totalVolumeGBP || '0.00'}</span>
+          <div className="mt-3 pt-3 border-t border-surface-container-high text-xs text-outline flex items-center justify-between gap-2">
+            <span>Gross Value (GBP eq.)</span>
+            <span className="font-bold text-on-surface text-right" title={formatCurrencyBreakdown(stats?.totalByCurrency) || ''}>
+              {formatCurrencyBreakdown(stats?.totalByCurrency) || `£${stats?.totalVolumeGBP || '0.00'}`}
+            </span>
           </div>
         </div>
 
@@ -363,8 +403,11 @@ const PaymentLinksTab = ({ showNotification }) => {
               <span className="material-symbols-outlined text-emerald-600 text-xl">check_circle</span>
             </div>
             <p className="text-2xl lg:text-3xl font-headline font-bold text-emerald-600 mt-2">
-              £{stats?.paidVolumeGBP || '0.00'}
+              {formatCurrencyBreakdown(stats?.paidByCurrency) || `£${stats?.paidVolumeGBP || '0.00'}`}
             </p>
+            {formatCurrencyBreakdown(stats?.paidByCurrency) && Object.keys(stats?.paidByCurrency || {}).some(c => c !== 'GBP') && (
+              <p className="text-[11px] text-outline mt-1">≈ £{stats?.paidVolumeGBP || '0.00'} GBP eq.</p>
+            )}
           </div>
           <div className="mt-3 pt-3 border-t border-surface-container-high text-xs text-outline flex items-center justify-between">
             <span>Completed Count</span>
@@ -380,8 +423,11 @@ const PaymentLinksTab = ({ showNotification }) => {
               <span className="material-symbols-outlined text-amber-500 text-xl">pending</span>
             </div>
             <p className="text-2xl lg:text-3xl font-headline font-bold text-amber-600 mt-2">
-              £{stats?.pendingVolumeGBP || '0.00'}
+              {formatCurrencyBreakdown(stats?.pendingByCurrency) || `£${stats?.pendingVolumeGBP || '0.00'}`}
             </p>
+            {formatCurrencyBreakdown(stats?.pendingByCurrency) && Object.keys(stats?.pendingByCurrency || {}).some(c => c !== 'GBP') && (
+              <p className="text-[11px] text-outline mt-1">≈ £{stats?.pendingVolumeGBP || '0.00'} GBP eq.</p>
+            )}
           </div>
           <div className="mt-3 pt-3 border-t border-surface-container-high text-xs text-outline flex items-center justify-between">
             <span>Pending Links</span>
@@ -670,6 +716,16 @@ const PaymentLinksTab = ({ showNotification }) => {
                             <span className="material-symbols-outlined text-sm">sync</span>
                           </button>
 
+                          {/* Send New Link / Pay Again */}
+                          <button
+                            type="button"
+                            onClick={() => handleRequestAgain(link)}
+                            className="p-1.5 rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary hover:text-white text-primary transition-all cursor-pointer"
+                            title="Send New Payment Link to This User (Pay Again)"
+                          >
+                            <span className="material-symbols-outlined text-sm">add_card</span>
+                          </button>
+
                           {/* Cancel button if pending */}
                           {isPending && (
                             <button
@@ -798,6 +854,41 @@ const PaymentLinksTab = ({ showNotification }) => {
                     </div>
                   )}
                 </div>
+
+                {/* Existing Customer Quick-Fill */}
+                {existingCustomers.length > 0 && (
+                  <div className="bg-primary/5 p-3.5 rounded-2xl border border-primary/20">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-primary mb-1.5">
+                      Prefill Existing Customer (Optional)
+                    </label>
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const idx = e.target.value;
+                        if (idx === '') return;
+                        const cust = existingCustomers[parseInt(idx, 10)];
+                        if (cust) {
+                          setFormData(prev => ({
+                            ...prev,
+                            customer_name: cust.customer_name,
+                            customer_email: cust.customer_email,
+                            customer_phone: cust.customer_phone,
+                            currency: cust.currency || prev.currency,
+                            send_email: Boolean(cust.customer_email)
+                          }));
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-xs font-semibold bg-surface-container-lowest rounded-xl border border-outline-variant/40 focus:border-primary focus:outline-none cursor-pointer"
+                    >
+                      <option value="">-- Select an existing customer to prefill --</option>
+                      {existingCustomers.map((c, i) => (
+                        <option key={i} value={i}>
+                          {c.customer_name}{c.customer_email ? ` (${c.customer_email})` : ''}{c.customer_phone ? ` · ${c.customer_phone}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {/* Customer Info Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -578,6 +578,12 @@ const sendAdminNewApplicationAlert = async ({ application, documents = [] }) => 
   const config = application.visaConfiguration || {};
   const route = `${config.citizenship || userData.citizenship || 'UK'} to ${config.destination || userData.destination || 'Destination'}`;
 
+  const detailRow = (label, value) => value ? `
+      <tr>
+        <th>${label}</th>
+        <td>${value}</td>
+      </tr>` : '';
+
   const content = `
     <div style="margin-bottom: 20px;">
       <span class="badge badge-warning">NEW APPLICATION LODGED</span>
@@ -598,6 +604,21 @@ const sendAdminNewApplicationAlert = async ({ application, documents = [] }) => 
         <th>Phone</th>
         <td>${userData.phone || userData.phoneLocal || 'N/A'}</td>
       </tr>
+      ${detailRow('Alternative Phone', userData.alternativePhone)}
+      ${detailRow('Where Will You Apply', userData.centre)}
+      ${detailRow('Departure Date', userData.departureDate)}
+      ${detailRow('Preferred Appointment Date', userData.preferredAppointmentDate)}
+      ${detailRow('Travellers', userData.travellers)}
+      ${detailRow('Visa Category', userData.visaCategory)}
+      ${detailRow('Applicant Status', userData.applicantStatus)}
+      ${detailRow('Support Package', userData.packageTitle || userData.package)}
+      ${detailRow('Date of Birth', userData.dateOfBirth)}
+      ${detailRow('Nationality', userData.nationality)}
+      ${detailRow('Passport Number', userData.passportNumber)}
+      ${detailRow('Passport Expiry', userData.passportExpiry)}
+      ${detailRow('Residential Address', userData.residentialAddress)}
+      ${detailRow('Destination Address', userData.destinationAddress)}
+      ${detailRow('Accommodation Address', userData.accommodationAddress)}
       <tr>
         <th>Documents</th>
         <td>${documents.length} document(s) uploaded</td>
